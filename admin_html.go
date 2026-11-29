@@ -3449,7 +3449,7 @@ async function cloneCombo(id) {
 
 // ========== 模型列表 ==========
 let _cachedModels = [];
-let _modelSyncSeen = false;
+const _modelSyncSeenKey = 'cline2api.modelSyncSeenAt';
 let _modelGroupOpen = {}; // 分组折叠状态（localStorage 持久化）
 const _modelFilters = { search: '', provider: '', cost: '', status: '' };
 const MODEL_GROUP_OPEN_KEY = 'cline_admin_model_groups_open';
@@ -3828,9 +3828,9 @@ async function loadModels() {
     if (_('modelSyncTime')) {
       _('modelSyncTime').textContent = ls.syncedAt ? new Date(ls.syncedAt).toLocaleString(LC()) : t('从未同步');
     }
-    // 启动自动同步的变更弹窗（仅提示一次）
-    if (!_modelSyncSeen && ls.syncedAt && ls.changed) {
-      _modelSyncSeen = true;
+    // 启动自动同步的变更弹窗（每个同步结果只提示一次，跨刷新用 localStorage 记住）
+    if (ls.syncedAt && ls.changed && localStorage.getItem(_modelSyncSeenKey) !== ls.syncedAt) {
+      localStorage.setItem(_modelSyncSeenKey, ls.syncedAt);
       showModelSyncModal(ls);
     }
   } catch (e) { _('modelsList').textContent = t('加载失败'); }
@@ -4033,27 +4033,24 @@ async function loadConfig() {
     if (c.poolPath) _('settingPoolPath').value = c.poolPath;
     if (c.defaultModel !== undefined) {
       const sel = _('settingDefModel');
-      // 免费一组、付费一组（optgroup 分类 + 选项标注计费）；
-      // 当前默认值不在可用列表时补在开头，避免选中值丢失
-      const has = id => (_cachedModels || []).some(m => m.id === id);
+      // 默认模型下拉只列免费模型：付费 zen 模型会被代理直接拒绝，99 条付费
+      // 条目只会把可选列表淹掉。当前默认值若是付费/已停用模型，单独补在开头，
+      // 避免选中值丢失。
+      const freeItems = (_cachedModels || []).filter(m => !m.disabled && m.cost === 'free');
       let opts = '';
-      if (c.defaultModel && !has(c.defaultModel)) {
+      if (c.defaultModel && !freeItems.some(m => m.id === c.defaultModel)) {
         opts += '<option value="' + esc(c.defaultModel) + '" selected>' + esc(c.defaultModel) + esc(t('（当前）')) + '</option>';
       }
-      [{ key: 'free', label: t('免费模型'), tag: t('（免费）') },
-       { key: 'pass', label: t('付费模型'), tag: t('（付费）') }].forEach(g => {
-        // 已停用的模型不进默认模型下拉
-        const items = (_cachedModels || []).filter(m => !m.disabled && (m.cost === 'free') === (g.key === 'free'));
-        if (!items.length) return;
-        opts += '<optgroup label="' + esc(g.label) + ' (' + items.length + ')">' +
-          items.map(m => {
+      if (freeItems.length) {
+        opts += '<optgroup label="' + esc(t('免费模型')) + ' (' + freeItems.length + ')">' +
+          freeItems.map(m => {
             // 最近探测失败的模型加 ✗ 前缀（悬停看原因），未知/可用不加前缀保持简洁
             const fail = m.probe && !m.probe.ok;
             const title = fail && m.probe.error ? ' title="' + escAttr(m.probe.error) + '"' : '';
-            return '<option value="' + esc(m.id) + '"' + (m.id === c.defaultModel ? ' selected' : '') + title + '>' + (fail ? '✗ ' : '') + esc(m.id) + esc(g.tag) + '</option>';
+            return '<option value="' + esc(m.id) + '"' + (m.id === c.defaultModel ? ' selected' : '') + title + '>' + (fail ? '✗ ' : '') + esc(m.id) + esc(t('（免费）')) + '</option>';
           }).join('') +
           '</optgroup>';
-      });
+      }
       sel.innerHTML = opts || '<option value="">' + t('（无可用模型）') + '</option>';
     }
     // 本机 IP 展示（监听 0.0.0.0 时局域网访问地址）
